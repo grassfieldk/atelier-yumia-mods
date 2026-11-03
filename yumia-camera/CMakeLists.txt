@@ -1,0 +1,5 @@
+add_library(YumiaCamera SHARED src/dllmain.cpp src/proxy.cpp src/exports.def)
+target_compile_features(YumiaCamera PRIVATE cxx_std_23)
+target_compile_options(YumiaCamera PRIVATE /utf-8 /W4)
+target_compile_definitions(YumiaCamera PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(YumiaCamera PRIVATE safetyhook::safetyhook)

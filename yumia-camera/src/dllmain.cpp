@@ -1,0 +1,228 @@
+// YumiaCamera: ユミアのアトリエのカメラ視野角と距離を倍率で変更する Mod
+#include <windows.h>
+
+#include <safetyhook.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <mutex>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+namespace {
+
+// INI のホットリロードで別スレッドから更新されるため atomic で保持する
+struct Settings {
+    std::atomic<float> fieldFov{1.0f};
+    std::atomic<float> fieldDistance{1.0f};
+    std::atomic<float> battleFov{1.0f};
+    std::atomic<float> battleDistance{1.0f};
+} g_settings;
+
+// 倍率適用後の視野角の上限（ラジアン、約 172 度）
+constexpr float kMaxFov = 3.0f;
+
+fs::path g_iniPath;
+std::ofstream g_log;
+std::mutex g_logMutex;
+std::vector<SafetyHookMid>* g_hooks = new std::vector<SafetyHookMid>();  // 終了時に解除しないよう意図的に解放しない
+
+template <class... Args>
+void Log(std::format_string<Args...> fmt, Args&&... args) {
+    std::scoped_lock lock(g_logMutex);
+    g_log << std::format(fmt, std::forward<Args>(args)...) << std::endl;
+}
+
+/// INI の値を読み込み、範囲内に丸めて返す
+float ReadFloat(const wchar_t* section, const wchar_t* key, float minValue, float maxValue) {
+    wchar_t buf[64]{};
+    GetPrivateProfileStringW(section, key, L"1.0", buf, static_cast<DWORD>(std::size(buf)), g_iniPath.c_str());
+    float value = std::wcstof(buf, nullptr);
+    return value > 0.0f ? std::clamp(value, minValue, maxValue) : 1.0f;
+}
+
+void LoadSettings() {
+    g_settings.fieldFov = ReadFloat(L"Field", L"FovMultiplier", 0.2f, 3.0f);
+    g_settings.fieldDistance = ReadFloat(L"Field", L"DistanceMultiplier", 0.1f, 10.0f);
+    g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
+    g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
+    Log("設定: Field FOV={} Distance={} / Battle FOV={} Distance={}", g_settings.fieldFov.load(),
+        g_settings.fieldDistance.load(), g_settings.battleFov.load(), g_settings.battleDistance.load());
+}
+
+/// INI の更新日時を監視し、変更されたら再読み込みする
+[[noreturn]] void WatchSettings() {
+    std::error_code ec;
+    auto last = fs::last_write_time(g_iniPath, ec);
+    for (;;) {
+        std::this_thread::sleep_for(500ms);
+        auto now = fs::last_write_time(g_iniPath, ec);
+        if (!ec && now != last) {
+            last = now;
+            LoadSettings();
+        }
+    }
+}
+
+/// exe の .text セクションの範囲を返す
+std::span<uint8_t> GetTextSection() {
+    auto base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    auto section = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+        if (std::memcmp(section->Name, ".text", 6) == 0) {
+            return {base + section->VirtualAddress, section->Misc.VirtualSize};
+        }
+    }
+    return {};
+}
+
+/// "48 8B ?? ..." 形式のパターンに一致するアドレスをすべて返す
+std::vector<uint8_t*> Scan(std::span<uint8_t> text, std::string_view pattern) {
+    std::vector<int> bytes;
+    for (size_t i = 0; i < pattern.size(); i += 3) {
+        bytes.push_back(pattern[i] == '?' ? -1 : std::stoi(std::string(pattern.substr(i, 2)), nullptr, 16));
+    }
+    std::vector<uint8_t*> results;
+    for (size_t i = 0; i + bytes.size() <= text.size(); ++i) {
+        size_t j = 0;
+        while (j < bytes.size() && (bytes[j] < 0 || text[i + j] == bytes[j])) ++j;
+        if (j == bytes.size()) results.push_back(&text[i]);
+    }
+    return results;
+}
+
+uint8_t* CallTarget(uint8_t* call) { return call + 5 + *reinterpret_cast<int32_t*>(call + 1); }
+
+void Hook(const char* name, uint8_t* address, safetyhook::MidHookFn fn) {
+    auto hook = safetyhook::create_mid(address, fn);
+    auto base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    if (hook) {
+        Log("{}: フック成功 (exe+{:X})", name, address - base);
+        g_hooks->push_back(std::move(hook));
+    } else {
+        Log("{}: フック失敗 (exe+{:X})", name, address - base);
+    }
+}
+
+// 各フック箇所のパターン
+// ゲーム内のカメラは「パラメータ（視野角・距離）」から毎フレーム視点位置を計算し、
+// 状況によっては実際のカメラ位置からパラメータへ値を書き戻す
+// 書き戻し時に倍率で割らないと倍率が累積するため、計算時に掛けて書き戻し時に割る
+struct Patterns {
+    // フィールド: 視野角をカメラへ設定する直前（通常カメラと別モードの 2 箇所）
+    static constexpr std::string_view FieldFov = "48 8B 98 F0 00 00 00 E8 ?? ?? ?? ?? 0F 28 C8 48 8B ?? FF D3";
+    // フィールド: 記録済みのカメラ状態から視野角を書き戻す箇所
+    static constexpr std::string_view FieldFovSync = "41 0F 2E C8 7A 02 74 1F 48 8B 4B 50 E8 ?? ?? ?? ?? 48 8B 4B 50 41 B9 07 00 00 00";
+    // フィールド: 距離パラメータから視点位置を計算する箇所（通常カメラ）
+    static constexpr std::string_view FieldDistance = "49 8B 4E 50 E8 ?? ?? ?? ?? 0F 28 F0 49 8B 46 28 48 85 C0 0F 84";
+    // フィールド: 距離パラメータから視点位置を計算する箇所（別モードのカメラ、引数で距離を受け取る）
+    static constexpr std::string_view FieldDistanceAlt = "48 8B 41 28 44 0F 28 CB 49 8B F0 48 8B FA 48 8B D9";
+    // フィールド: 壁との衝突後の実距離を書き戻す箇所（距離設定関数の呼び出しが 2 つ）
+    static constexpr std::string_view FieldDistanceCollision = "48 8B 4E 50 0F 57 C0 F3 0F 51 C2 0F 28 C8 E8 ?? ?? ?? ?? EB 22 0F 28 C2 E8 ?? ?? ?? ?? 48 8B 4E 50 0F 28 C8 E8";
+    // フィールド: 記録済みのカメラ状態から距離を書き戻す箇所
+    static constexpr std::string_view FieldDistanceSync = "48 8B 4B 50 41 0F 28 CA E8 ?? ?? ?? ??";
+    // フィールド: 現在のカメラ位置から距離を書き戻す箇所（イベント終了時など）
+    static constexpr std::string_view FieldDistanceCamera = "0F 28 C8 48 8B CD E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B CE";
+    // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
+    static constexpr std::string_view Battle = "0F 10 40 20 0F 29 45 90 0F 10 48 30 0F 29 4D A0 48 8B 4C CF 50 F3 44 0F 10 49 40 F3 44 0F 10 51 44 48 8B 01";
+};
+
+float ScaleFov(float fov, float multiplier) { return std::min(fov * multiplier, kMaxFov); }
+
+void InstallHooks(std::span<uint8_t> text) {
+    for (auto p : Scan(text, Patterns::FieldFov)) {
+        Hook("Field FOV", p + 12, [](safetyhook::Context& c) { c.xmm0.f32[0] = ScaleFov(c.xmm0.f32[0], g_settings.fieldFov); });
+    }
+    if (auto r = Scan(text, Patterns::FieldFovSync); r.size() == 1) {
+        Hook("Field FOV sync", r[0] + 12, [](safetyhook::Context& c) { c.xmm1.f32[0] /= g_settings.fieldFov; });
+    }
+    if (auto r = Scan(text, Patterns::FieldDistance); r.size() == 1) {
+        Hook("Field distance", r[0] + 9, [](safetyhook::Context& c) { c.xmm0.f32[0] *= g_settings.fieldDistance; });
+    }
+    if (auto r = Scan(text, Patterns::FieldDistanceAlt); r.size() == 1) {
+        Hook("Field distance alt", r[0] + 4, [](safetyhook::Context& c) { c.xmm3.f32[0] *= g_settings.fieldDistance; });
+    }
+
+    // 距離の書き戻しは、呼び出し先が距離設定関数であることを確認してからフックする
+    auto collision = Scan(text, Patterns::FieldDistanceCollision);
+    if (collision.size() != 1) {
+        Log("Field distance collision: パターンが見つからないため距離の書き戻し補正を行いません");
+        return;
+    }
+    auto setter = CallTarget(collision[0] + 14);
+    auto divide = [](safetyhook::Context& c) { c.xmm1.f32[0] /= g_settings.fieldDistance; };
+    std::vector<std::pair<const char*, uint8_t*>> writeBacks{
+        {"Field distance collision", collision[0] + 14},
+        {"Field distance collision", collision[0] + 36},
+    };
+    if (auto r = Scan(text, Patterns::FieldDistanceSync); r.size() == 1) writeBacks.emplace_back("Field distance sync", r[0] + 8);
+    if (auto r = Scan(text, Patterns::FieldDistanceCamera); r.size() == 1) writeBacks.emplace_back("Field distance camera", r[0] + 6);
+    for (auto [name, p] : writeBacks) {
+        if (CallTarget(p) == setter) {
+            Hook(name, p, divide);
+        } else {
+            Log("{}: 呼び出し先が一致しないためスキップ", name);
+        }
+    }
+}
+
+void InstallBattleHook(std::span<uint8_t> text) {
+    auto r = Scan(text, Patterns::Battle);
+    if (r.size() != 1) return;
+    Hook("Battle", r[0] + 0x21, [](safetyhook::Context& c) {
+        c.xmm9.f32[0] = ScaleFov(c.xmm9.f32[0], g_settings.battleFov);
+        // スタック上の視点 [rbp-0x70] を注視点 [rbp-0x60] からの距離に倍率を掛けた位置へ移動する
+        float multiplier = g_settings.battleDistance;
+        auto eye = reinterpret_cast<float*>(c.rbp - 0x70);
+        auto target = reinterpret_cast<float*>(c.rbp - 0x60);
+        for (int i = 0; i < 3; ++i) eye[i] = target[i] + (eye[i] - target[i]) * multiplier;
+    });
+}
+
+DWORD WINAPI Init(LPVOID) {
+    LoadSettings();
+
+    // exe のコードは SteamStub により起動直後に復号されるため、パターンが見つかるまで待つ
+    auto text = GetTextSection();
+    const std::string_view required[] = {Patterns::FieldDistance, Patterns::Battle};
+    auto deadline = std::chrono::steady_clock::now() + 60s;
+    while (!std::ranges::all_of(required, [&](auto p) { return !Scan(text, p).empty(); })) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            Log("パターンが見つかりません、対応していないゲームバージョンの可能性があります");
+            break;
+        }
+        std::this_thread::sleep_for(200ms);
+    }
+
+    InstallHooks(text);
+    InstallBattleHook(text);
+    Log("初期化完了");
+    WatchSettings();
+}
+
+}  // namespace
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(module);
+        wchar_t path[MAX_PATH];
+        GetModuleFileNameW(module, path, MAX_PATH);
+        auto dir = fs::path(path).parent_path();
+        g_iniPath = dir / L"YumiaCamera.ini";
+        g_log.open(dir / L"YumiaCamera.log", std::ios::trunc);
+        if (auto thread = CreateThread(nullptr, 0, Init, nullptr, 0, nullptr)) CloseHandle(thread);
+    }
+    return TRUE;
+}

@@ -1,0 +1,22 @@
+[tools]
+cmake = "4.4.5"
+
+[env]
+# Mod の読み込み方法（dinput8: 単体で読み込む、asi: Ultimate ASI Loader で読み込む）
+YUMIA_CAMERA_LOADER = "dinput8"
+
+[tasks.build]
+description = "Mod をビルドする"
+run = [
+    'cmake -S . -B build -G "Visual Studio 17 2022" -A x64',
+    "cmake --build build --config Release",
+]
+
+[tasks.install]
+description = "Mod をビルドしてゲームフォルダへ配置する"
+depends = ["build"]
+run = 'cmake -DACTION=install "-DGAME_DIR={{ env.YUMIA_DIR | default(value="") }}" -DLOADER={{env.YUMIA_CAMERA_LOADER}} -DDLL=build/yumia-camera/Release/YumiaCamera.dll -DINI=yumia-camera/YumiaCamera.ini -P cmake/install.cmake'
+
+[tasks.uninstall]
+description = "ゲームフォルダから Mod を削除する"
+run = 'cmake -DACTION=uninstall "-DGAME_DIR={{ env.YUMIA_DIR | default(value="") }}" -DLOADER={{env.YUMIA_CAMERA_LOADER}} -P cmake/install.cmake'

@@ -1,0 +1,70 @@
+
+# atelier-yumia-mods
+
+ユミアのアトリエ（Steam 版）向けの Mod 集です。
+
+
+## YumiaCamera
+
+フィールドと戦闘のカメラについて、視野角と距離を倍率で変更する Mod です。設定ファイルはゲーム起動中に保存すると自動で再読み込みされるため、ゲームを見ながら調整できます。
+
+フィールドでは壁際でカメラが寄る動作やズーム操作など、ゲーム本来のカメラ挙動を保ったまま距離を変更します。戦闘では必殺技などの演出カメラにも倍率が適用され、カメラ距離を大きくすると演出中に壁や地形を突き抜けて見える場合があります。
+
+### インストール
+
+ビルド済みの `YumiaCamera.dll` を `dinput8.dll` に改名し、`YumiaCamera.ini` と一緒にゲームフォルダ（`Atelier_Yumia.exe` がある場所）へ置きます。
+
+Ultimate ASI Loader（`.asi` ファイルを読み込む Mod ローダー）を使っている場合は、`YumiaCamera.dll` を `YumiaCamera.asi` に改名して置きます。AtelierYumiaFix など ASI Loader を使う他の Mod と併用する場合はこちらの方法になります。
+
+Steam Deck や Linux で動かす場合は、Steam の起動オプションに `WINEDLLOVERRIDES="dinput8=n,b" %command%` を追加します。
+
+### 設定
+
+`YumiaCamera.ini` の倍率を変更します。1.0 がゲーム本来の値で、1.2 なら 20% 増加します。
+
+```ini
+[Field]
+FovMultiplier = 1.0
+DistanceMultiplier = 1.0
+
+[Battle]
+FovMultiplier = 1.0
+DistanceMultiplier = 1.0
+```
+
+AtelierYumiaFix の FOV 設定と併用すると倍率が重なって適用されるため、どちらか一方の視野角を 1.0 にしてください。
+
+動作状況はゲームフォルダの `YumiaCamera.log` に記録されます。ゲームのアップデートでフックに失敗した場合は、このログに失敗した箇所が出力されます。
+
+
+## 開発
+
+### 必要なもの
+
+- Visual Studio 2022 Build Tools（C++ によるデスクトップ開発）
+- mise
+
+### ビルドとインストール
+
+`mise.toml` の `YUMIA_DIR` をゲームのインストール先に合わせてから、次のコマンドを実行します。ビルド時に依存ライブラリの safetyhook（関数フックライブラリ）を GitHub から取得します。
+
+```bash
+# mise を有効化したシェルで実行する
+mise install
+
+# ビルドのみ（build/yumia-camera/Release/YumiaCamera.dll が生成される）
+mise run build
+
+# ビルドしてゲームフォルダへ配置
+mise run install
+
+# ゲームフォルダから削除
+mise run uninstall
+```
+
+`mise run install` は `YUMIA_CAMERA_LOADER` が `dinput8` なら `dinput8.dll`、`asi` なら `YumiaCamera.asi` として配置します。`YumiaCamera.ini` は既に存在する場合は上書きしません。
+
+
+## クレジット
+
+フィールドと戦闘の視野角を変更する箇所は [AtelierYumiaFix](https://github.com/Lyall/AtelierYumiaFix)（MIT License）の解析結果を参考にしています。
