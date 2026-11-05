@@ -29,6 +29,7 @@ struct Settings {
     std::atomic<float> fieldRotationSpeed{1.0f};
     std::atomic<float> fieldRotationAcceleration{0.0f};
     std::atomic<float> fieldRotationAccelerationTime{1.0f};
+    std::atomic<float> fieldRotationInertia{0.0f};
     std::atomic<float> fieldTargetHeight{1.0f};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
@@ -64,16 +65,17 @@ void LoadSettings() {
     g_settings.fieldRotationSpeed = ReadFloat(L"Field", L"RotationSpeedMultiplier", 0.1f, 10.0f);
     g_settings.fieldRotationAcceleration = ReadFloat(L"Field", L"RotationAcceleration", 0.0f, 5.0f, 0.0f);
     g_settings.fieldRotationAccelerationTime = ReadFloat(L"Field", L"RotationAccelerationTime", 0.1f, 5.0f);
+    g_settings.fieldRotationInertia = ReadFloat(L"Field", L"RotationInertiaTime", 0.0f, 1.0f, 0.0f);
     g_settings.fieldTargetHeight = ReadFloat(L"Field", L"TargetHeightMultiplier", 0.0f, 2.0f);
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
-    Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} TargetHeight={} / "
+    Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} / "
         "Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
-        g_settings.fieldTargetHeight.load(), g_settings.battleFov.load(), g_settings.battleDistance.load(),
-        g_settings.keepCharacterVisible.load());
+        g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
+        g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.keepCharacterVisible.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
@@ -166,20 +168,34 @@ constexpr uintptr_t kZeroFlag = 0x40;
 
 float ScaleFov(float fov, float multiplier) { return std::min(fov * multiplier, kMaxFov); }
 
-// 回転し続けている時間（縦と横で別々に計測する）
+// 回転し続けている時間、入力がなくなってからの時間、入力中の最後の回転の速さ（縦と横で別々に保持する）
 struct RotationState {
     float heldSeconds = 0.0f;
+    float releasedSeconds = 0.0f;
+    float velocity = 0.0f;  // 1 秒あたりの回転量
     std::chrono::steady_clock::time_point last;
 } g_rotation[2];
 
 /// 1 フレームの回転量に倍率を掛け、回転し続けた時間に応じて加速させる
+/// 入力がなくなった後は、速さによらず一定の時間をかけて直前の速さから 0 まで減速させる
 float ScaleRotation(float delta, RotationState& state) {
     auto now = std::chrono::steady_clock::now();
     float dt = std::min(std::chrono::duration<float>(now - state.last).count(), 0.1f);
     state.last = now;
-    state.heldSeconds = delta != 0.0f ? state.heldSeconds + dt : 0.0f;
+    if (dt <= 0.0f) return delta * g_settings.fieldRotationSpeed;
+    if (delta == 0.0f) {
+        state.heldSeconds = 0.0f;
+        state.releasedSeconds += dt;
+        float inertia = g_settings.fieldRotationInertia;
+        float remaining = inertia > 0.0f ? std::max(1.0f - state.releasedSeconds / inertia, 0.0f) : 0.0f;
+        return state.velocity * remaining * dt;
+    }
+    state.releasedSeconds = 0.0f;
+    state.heldSeconds += dt;
     float ramp = std::min(state.heldSeconds / g_settings.fieldRotationAccelerationTime, 1.0f);
-    return delta * g_settings.fieldRotationSpeed * (1.0f + g_settings.fieldRotationAcceleration * ramp);
+    float scaled = delta * g_settings.fieldRotationSpeed * (1.0f + g_settings.fieldRotationAcceleration * ramp);
+    state.velocity = scaled / dt;
+    return scaled;
 }
 
 void InstallHooks(std::span<uint8_t> text) {

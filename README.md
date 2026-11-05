@@ -29,6 +29,7 @@ DistanceMultiplier = 1.0
 RotationSpeedMultiplier = 1.0
 RotationAcceleration = 0.0
 RotationAccelerationTime = 1.0
+RotationInertiaTime = 0.0
 TargetHeightMultiplier = 1.0
 
 [Battle]
@@ -39,7 +40,7 @@ DistanceMultiplier = 1.0
 KeepCharacterVisible = 0
 ```
 
-`RotationSpeedMultiplier` は、ゲームのオプションで設定したカメラ速度に対する倍率です。`RotationAcceleration` を設定すると、カメラを回し続けたときに `RotationAccelerationTime` 秒かけて速度が上がります。たとえば 0.5 なら、回し始めから 1 秒後に 1.5 倍の速度になります。
+`RotationSpeedMultiplier` は、ゲームのオプションで設定したカメラ速度に対する倍率です。`RotationAcceleration` を設定すると、カメラを回し続けたときに `RotationAccelerationTime` 秒かけて速度が上がります。たとえば 0.5 なら、回し始めから 1 秒後に 1.5 倍の速度になります。`RotationInertiaTime` を設定すると、スティックを離した後もカメラがすぐには止まらず、回していた速さによらず `RotationInertiaTime` 秒かけて減速して止まります。
 
 `TargetHeightMultiplier` は、カメラが回転の中心にする点の高さの倍率です。ゲーム本来はキャラクターの頭のあたりが中心で、0 にすると足元が中心になります。
 
