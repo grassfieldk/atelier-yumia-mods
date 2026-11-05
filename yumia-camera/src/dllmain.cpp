@@ -29,6 +29,7 @@ struct Settings {
     std::atomic<float> fieldRotationSpeed{1.0f};
     std::atomic<float> fieldRotationAcceleration{0.0f};
     std::atomic<float> fieldRotationAccelerationTime{1.0f};
+    std::atomic<float> fieldTargetHeight{1.0f};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
     std::atomic<bool> keepCharacterVisible{false};
@@ -48,12 +49,13 @@ void Log(std::format_string<Args...> fmt, Args&&... args) {
     g_log << std::format(fmt, std::forward<Args>(args)...) << std::endl;
 }
 
-/// INI の値を読み込み、範囲内に丸めて返す（未設定または 0 以下なら既定値）
+/// INI の値を読み込み、範囲内に丸めて返す（未設定または数値でなければ既定値）
 float ReadFloat(const wchar_t* section, const wchar_t* key, float minValue, float maxValue, float defaultValue = 1.0f) {
     wchar_t buf[64]{};
     GetPrivateProfileStringW(section, key, L"", buf, static_cast<DWORD>(std::size(buf)), g_iniPath.c_str());
-    float value = std::wcstof(buf, nullptr);
-    return value > 0.0f ? std::clamp(value, minValue, maxValue) : defaultValue;
+    wchar_t* end = nullptr;
+    float value = std::wcstof(buf, &end);
+    return end != buf ? std::clamp(value, minValue, maxValue) : defaultValue;
 }
 
 void LoadSettings() {
@@ -62,14 +64,16 @@ void LoadSettings() {
     g_settings.fieldRotationSpeed = ReadFloat(L"Field", L"RotationSpeedMultiplier", 0.1f, 10.0f);
     g_settings.fieldRotationAcceleration = ReadFloat(L"Field", L"RotationAcceleration", 0.0f, 5.0f, 0.0f);
     g_settings.fieldRotationAccelerationTime = ReadFloat(L"Field", L"RotationAccelerationTime", 0.1f, 5.0f);
+    g_settings.fieldTargetHeight = ReadFloat(L"Field", L"TargetHeightMultiplier", 0.0f, 2.0f);
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
-    Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} / Battle FOV={} Distance={} / "
-        "PhotoMode KeepCharacterVisible={}",
+    Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} TargetHeight={} / "
+        "Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
-        g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.keepCharacterVisible.load());
+        g_settings.fieldTargetHeight.load(), g_settings.battleFov.load(), g_settings.battleDistance.load(),
+        g_settings.keepCharacterVisible.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
@@ -148,6 +152,8 @@ struct Patterns {
     static constexpr std::string_view FieldDistanceCamera = "0F 28 C8 48 8B CD E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B CE";
     // フィールド: 入力から求めた 1 フレームの回転量（縦と横の 2 箇所）を読み込んだ直後
     static constexpr std::string_view FieldRotation = "F3 0F 10 78 ?? 41 0F 2E F8 7A 02 74 19 48 8B 4F 50 E8 ?? ?? ?? ?? 48 8B 4F 50 F3 0F 58 C7";
+    // フィールド: キャラクターの位置から注視点までのずれを返す関数（高さを xmm0 に読み込んだ直後）
+    static constexpr std::string_view FieldTargetOffset = "48 8B 41 68 48 85 C0 75 31 F3 0F 10 15 ?? ?? ?? ?? 48 8B C2 F3 0F 10 0D ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? F3 0F 11 02 F3 0F 11 4A 04 F3 0F 11 52 08 C7 42 0C 00 00 00 00 C3 F3 0F 10 48 38 F3 0F 10 40 34 8B 40 30 89 02 48 8B C2";
     // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
     static constexpr std::string_view Battle = "0F 10 40 20 0F 29 45 90 0F 10 48 30 0F 29 4D A0 48 8B 4C CF 50 F3 44 0F 10 49 40 F3 44 0F 10 51 44 48 8B 01";
     // 写真モード: カメラの距離と角度から求めた非表示フラグ（sil）を書き込む箇所
@@ -192,6 +198,9 @@ void InstallHooks(std::span<uint8_t> text) {
     if (auto r = Scan(text, Patterns::FieldRotation); r.size() == 2) {
         Hook("Field rotation", r[0] + 5, [](safetyhook::Context& c) { c.xmm7.f32[0] = ScaleRotation(c.xmm7.f32[0], g_rotation[0]); });
         Hook("Field rotation", r[1] + 5, [](safetyhook::Context& c) { c.xmm7.f32[0] = ScaleRotation(c.xmm7.f32[0], g_rotation[1]); });
+    }
+    if (auto r = Scan(text, Patterns::FieldTargetOffset); r.size() == 1) {
+        Hook("Field target height", r[0] + 0x49, [](safetyhook::Context& c) { c.xmm0.f32[0] *= g_settings.fieldTargetHeight; });
     }
 
     // 距離の書き戻しは、呼び出し先が距離設定関数であることを確認してからフックする
