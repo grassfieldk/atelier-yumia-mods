@@ -26,6 +26,9 @@ namespace {
 struct Settings {
     std::atomic<float> fieldFov{1.0f};
     std::atomic<float> fieldDistance{1.0f};
+    std::atomic<float> fieldRotationSpeed{1.0f};
+    std::atomic<float> fieldRotationAcceleration{0.0f};
+    std::atomic<float> fieldRotationAccelerationTime{1.0f};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
     std::atomic<bool> keepCharacterVisible{false};
@@ -45,23 +48,28 @@ void Log(std::format_string<Args...> fmt, Args&&... args) {
     g_log << std::format(fmt, std::forward<Args>(args)...) << std::endl;
 }
 
-/// INI の値を読み込み、範囲内に丸めて返す
-float ReadFloat(const wchar_t* section, const wchar_t* key, float minValue, float maxValue) {
+/// INI の値を読み込み、範囲内に丸めて返す（未設定または 0 以下なら既定値）
+float ReadFloat(const wchar_t* section, const wchar_t* key, float minValue, float maxValue, float defaultValue = 1.0f) {
     wchar_t buf[64]{};
-    GetPrivateProfileStringW(section, key, L"1.0", buf, static_cast<DWORD>(std::size(buf)), g_iniPath.c_str());
+    GetPrivateProfileStringW(section, key, L"", buf, static_cast<DWORD>(std::size(buf)), g_iniPath.c_str());
     float value = std::wcstof(buf, nullptr);
-    return value > 0.0f ? std::clamp(value, minValue, maxValue) : 1.0f;
+    return value > 0.0f ? std::clamp(value, minValue, maxValue) : defaultValue;
 }
 
 void LoadSettings() {
     g_settings.fieldFov = ReadFloat(L"Field", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.fieldDistance = ReadFloat(L"Field", L"DistanceMultiplier", 0.1f, 10.0f);
+    g_settings.fieldRotationSpeed = ReadFloat(L"Field", L"RotationSpeedMultiplier", 0.1f, 10.0f);
+    g_settings.fieldRotationAcceleration = ReadFloat(L"Field", L"RotationAcceleration", 0.0f, 5.0f, 0.0f);
+    g_settings.fieldRotationAccelerationTime = ReadFloat(L"Field", L"RotationAccelerationTime", 0.1f, 5.0f);
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
-    Log("設定: Field FOV={} Distance={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
-        g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.battleFov.load(),
-        g_settings.battleDistance.load(), g_settings.keepCharacterVisible.load());
+    Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} / Battle FOV={} Distance={} / "
+        "PhotoMode KeepCharacterVisible={}",
+        g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
+        g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
+        g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.keepCharacterVisible.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
@@ -138,6 +146,8 @@ struct Patterns {
     static constexpr std::string_view FieldDistanceSync = "48 8B 4B 50 41 0F 28 CA E8 ?? ?? ?? ??";
     // フィールド: 現在のカメラ位置から距離を書き戻す箇所（イベント終了時など）
     static constexpr std::string_view FieldDistanceCamera = "0F 28 C8 48 8B CD E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B CE";
+    // フィールド: 入力から求めた 1 フレームの回転量（縦と横の 2 箇所）を読み込んだ直後
+    static constexpr std::string_view FieldRotation = "F3 0F 10 78 ?? 41 0F 2E F8 7A 02 74 19 48 8B 4F 50 E8 ?? ?? ?? ?? 48 8B 4F 50 F3 0F 58 C7";
     // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
     static constexpr std::string_view Battle = "0F 10 40 20 0F 29 45 90 0F 10 48 30 0F 29 4D A0 48 8B 4C CF 50 F3 44 0F 10 49 40 F3 44 0F 10 51 44 48 8B 01";
     // 写真モード: カメラの距離と角度から求めた非表示フラグ（sil）を書き込む箇所
@@ -149,6 +159,22 @@ struct Patterns {
 constexpr uintptr_t kZeroFlag = 0x40;
 
 float ScaleFov(float fov, float multiplier) { return std::min(fov * multiplier, kMaxFov); }
+
+// 回転し続けている時間（縦と横で別々に計測する）
+struct RotationState {
+    float heldSeconds = 0.0f;
+    std::chrono::steady_clock::time_point last;
+} g_rotation[2];
+
+/// 1 フレームの回転量に倍率を掛け、回転し続けた時間に応じて加速させる
+float ScaleRotation(float delta, RotationState& state) {
+    auto now = std::chrono::steady_clock::now();
+    float dt = std::min(std::chrono::duration<float>(now - state.last).count(), 0.1f);
+    state.last = now;
+    state.heldSeconds = delta != 0.0f ? state.heldSeconds + dt : 0.0f;
+    float ramp = std::min(state.heldSeconds / g_settings.fieldRotationAccelerationTime, 1.0f);
+    return delta * g_settings.fieldRotationSpeed * (1.0f + g_settings.fieldRotationAcceleration * ramp);
+}
 
 void InstallHooks(std::span<uint8_t> text) {
     for (auto p : Scan(text, Patterns::FieldFov)) {
@@ -162,6 +188,10 @@ void InstallHooks(std::span<uint8_t> text) {
     }
     if (auto r = Scan(text, Patterns::FieldDistanceAlt); r.size() == 1) {
         Hook("Field distance alt", r[0] + 4, [](safetyhook::Context& c) { c.xmm3.f32[0] *= g_settings.fieldDistance; });
+    }
+    if (auto r = Scan(text, Patterns::FieldRotation); r.size() == 2) {
+        Hook("Field rotation", r[0] + 5, [](safetyhook::Context& c) { c.xmm7.f32[0] = ScaleRotation(c.xmm7.f32[0], g_rotation[0]); });
+        Hook("Field rotation", r[1] + 5, [](safetyhook::Context& c) { c.xmm7.f32[0] = ScaleRotation(c.xmm7.f32[0], g_rotation[1]); });
     }
 
     // 距離の書き戻しは、呼び出し先が距離設定関数であることを確認してからフックする

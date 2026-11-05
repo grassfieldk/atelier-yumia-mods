@@ -6,7 +6,7 @@
 
 ## YumiaCamera
 
-フィールドと戦闘のカメラについて、視野角と距離を倍率で変更する Mod です。写真モードでカメラを近づけたり角度をつけたりしたときにキャラクターが消える処理を無効にすることもできます。設定ファイルはゲーム起動中に保存すると自動で再読み込みされるため、ゲームを見ながら調整できます。
+フィールドと戦闘のカメラについて、視野角と距離を倍率で変更する Mod です。フィールドではカメラの回転速度も倍率で変更できます。写真モードでカメラを近づけたり角度をつけたりしたときにキャラクターが消える処理を無効にすることもできます。設定ファイルはゲーム起動中に保存すると自動で再読み込みされるため、ゲームを見ながら調整できます。
 
 フィールドでは壁際でカメラが寄る動作やズーム操作など、ゲーム本来のカメラ挙動を保ったまま距離を変更します。戦闘では必殺技などの演出カメラにも倍率が適用され、カメラ距離を大きくすると演出中に壁や地形を突き抜けて見える場合があります。
 
@@ -26,6 +26,9 @@ Steam Deck や Linux で動かす場合は、Steam の起動オプションに `
 [Field]
 FovMultiplier = 1.0
 DistanceMultiplier = 1.0
+RotationSpeedMultiplier = 1.0
+RotationAcceleration = 0.0
+RotationAccelerationTime = 1.0
 
 [Battle]
 FovMultiplier = 1.0
@@ -34,6 +37,8 @@ DistanceMultiplier = 1.0
 [PhotoMode]
 KeepCharacterVisible = 0
 ```
+
+`RotationSpeedMultiplier` は、ゲームのオプションで設定したカメラ速度に対する倍率です。`RotationAcceleration` を設定すると、カメラを回し続けたときに `RotationAccelerationTime` 秒かけて速度が上がります。たとえば 0.5 なら、回し始めから 1 秒後に 1.5 倍の速度になります。
 
 `KeepCharacterVisible` を 1 にすると、写真モードでカメラを近づけてもキャラクターがフェードせず、カメラの角度によって消えることもなくなります。
 
