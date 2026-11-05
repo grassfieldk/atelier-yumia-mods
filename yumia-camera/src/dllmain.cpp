@@ -1,4 +1,4 @@
-// YumiaCamera: ユミアのアトリエのカメラ視野角と距離を倍率で変更する Mod
+// YumiaCamera: ユミアのアトリエのカメラ視野角と距離を倍率で変更し、写真モードでキャラクターが消える処理を無効にする Mod
 #include <windows.h>
 
 #include <safetyhook.hpp>
@@ -28,6 +28,7 @@ struct Settings {
     std::atomic<float> fieldDistance{1.0f};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
+    std::atomic<bool> keepCharacterVisible{false};
 } g_settings;
 
 // 倍率適用後の視野角の上限（ラジアン、約 172 度）
@@ -57,8 +58,10 @@ void LoadSettings() {
     g_settings.fieldDistance = ReadFloat(L"Field", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
-    Log("設定: Field FOV={} Distance={} / Battle FOV={} Distance={}", g_settings.fieldFov.load(),
-        g_settings.fieldDistance.load(), g_settings.battleFov.load(), g_settings.battleDistance.load());
+    g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
+    Log("設定: Field FOV={} Distance={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
+        g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.battleFov.load(),
+        g_settings.battleDistance.load(), g_settings.keepCharacterVisible.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
@@ -137,7 +140,13 @@ struct Patterns {
     static constexpr std::string_view FieldDistanceCamera = "0F 28 C8 48 8B CD E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B CE";
     // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
     static constexpr std::string_view Battle = "0F 10 40 20 0F 29 45 90 0F 10 48 30 0F 29 4D A0 48 8B 4C CF 50 F3 44 0F 10 49 40 F3 44 0F 10 51 44 48 8B 01";
+    // 写真モード: カメラの距離と角度から求めた非表示フラグ（sil）を書き込む箇所
+    static constexpr std::string_view PhotoHide = "40 88 B3 ?? ?? ?? ?? 48 8B B4 24 ?? ?? ?? ?? 48 8B AC 24 ?? ?? ?? ?? EB ?? C6 81 ?? ?? ?? ?? 00";
+    // キャラクターのフェード: カメラが近いと判定したら透明度の目標を 0 にする分岐（判定が 2 系統ある）
+    static constexpr std::string_view CameraFade = "80 7C 24 20 00 0F 57 FF 0F 85 ?? ?? ?? ?? 80 BB ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 33 D2 48 8B 48 40 E8";
 };
+
+constexpr uintptr_t kZeroFlag = 0x40;
 
 float ScaleFov(float fov, float multiplier) { return std::min(fov * multiplier, kMaxFov); }
 
@@ -191,6 +200,28 @@ void InstallBattleHook(std::span<uint8_t> text) {
     });
 }
 
+void InstallPhotoHooks(std::span<uint8_t> text) {
+    if (auto r = Scan(text, Patterns::PhotoHide); r.size() == 1) {
+        Hook("Photo hide", r[0], [](safetyhook::Context& c) {
+            if (g_settings.keepCharacterVisible) c.rsi &= ~uintptr_t{0xFF};
+        });
+    } else {
+        Log("Photo hide: パターンが見つかりません");
+    }
+    if (auto r = Scan(text, Patterns::CameraFade); r.size() == 1) {
+        // jne の直前で ZF を立てて分岐させない
+        Hook("Camera fade", r[0] + 8, [](safetyhook::Context& c) {
+            if (g_settings.keepCharacterVisible) c.rflags |= kZeroFlag;
+        });
+        // je の直前で ZF を立てて距離判定を飛ばす
+        Hook("Camera fade distance", r[0] + 21, [](safetyhook::Context& c) {
+            if (g_settings.keepCharacterVisible) c.rflags |= kZeroFlag;
+        });
+    } else {
+        Log("Camera fade: パターンが見つかりません");
+    }
+}
+
 DWORD WINAPI Init(LPVOID) {
     LoadSettings();
 
@@ -208,6 +239,7 @@ DWORD WINAPI Init(LPVOID) {
 
     InstallHooks(text);
     InstallBattleHook(text);
+    InstallPhotoHooks(text);
     Log("初期化完了");
     WatchSettings();
 }
