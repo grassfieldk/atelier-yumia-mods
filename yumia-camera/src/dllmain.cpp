@@ -184,8 +184,15 @@ struct RotationState {
     std::chrono::steady_clock::time_point last;
 } g_rotation[2];
 
+/// 0 から 1 の経過割合を、始めと終わりの変化が緩やかな曲線に変換する
+float SmoothStep(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 /// 1 フレームの回転量に倍率を掛け、回転し続けた時間に応じて加速させる
 /// 入力がなくなった後は、速さによらず一定の時間をかけて直前の速さから 0 まで減速させる
+/// 加速と減速はどちらも始めと終わりが緩やかになるよう曲線で変化させる
 float ScaleRotation(float delta, RotationState& state) {
     auto now = std::chrono::steady_clock::now();
     float dt = std::min(std::chrono::duration<float>(now - state.last).count(), 0.1f);
@@ -195,12 +202,12 @@ float ScaleRotation(float delta, RotationState& state) {
         state.heldSeconds = 0.0f;
         state.releasedSeconds += dt;
         float inertia = g_settings.fieldRotationInertia;
-        float remaining = inertia > 0.0f ? std::max(1.0f - state.releasedSeconds / inertia, 0.0f) : 0.0f;
+        float remaining = inertia > 0.0f ? 1.0f - SmoothStep(state.releasedSeconds / inertia) : 0.0f;
         return state.velocity * remaining * dt;
     }
     state.releasedSeconds = 0.0f;
     state.heldSeconds += dt;
-    float ramp = std::min(state.heldSeconds / g_settings.fieldRotationAccelerationTime, 1.0f);
+    float ramp = SmoothStep(state.heldSeconds / g_settings.fieldRotationAccelerationTime);
     float scaled = delta * g_settings.fieldRotationSpeed * (1.0f + g_settings.fieldRotationAcceleration * ramp);
     state.velocity = scaled / dt;
     return scaled;
