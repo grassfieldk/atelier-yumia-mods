@@ -31,6 +31,7 @@ struct Settings {
     std::atomic<float> fieldRotationAccelerationTime{1.0f};
     std::atomic<float> fieldRotationInertia{0.0f};
     std::atomic<float> fieldTargetHeight{1.0f};
+    std::atomic<float> fieldLookDownLimitExtension{0.0f};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
     std::atomic<bool> keepCharacterVisible{false};
@@ -38,6 +39,9 @@ struct Settings {
 
 // 倍率適用後の視野角の上限（ラジアン、約 172 度）
 constexpr float kMaxFov = 3.0f;
+constexpr float kDegToRad = 0.017453292f;
+// 見下ろす限界を広げたときの上限（ラジアン、89 度）、真下でカメラの向きが反転しないようにする
+constexpr float kMaxPitch = 89.0f * kDegToRad;
 
 fs::path g_iniPath;
 std::ofstream g_log;
@@ -67,15 +71,17 @@ void LoadSettings() {
     g_settings.fieldRotationAccelerationTime = ReadFloat(L"Field", L"RotationAccelerationTime", 0.1f, 5.0f);
     g_settings.fieldRotationInertia = ReadFloat(L"Field", L"RotationInertiaTime", 0.0f, 1.0f, 0.0f);
     g_settings.fieldTargetHeight = ReadFloat(L"Field", L"TargetHeightMultiplier", 0.0f, 2.0f);
+    g_settings.fieldLookDownLimitExtension = ReadFloat(L"Field", L"LookDownLimitExtension", 0.0f, 90.0f, 0.0f);
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
-    Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} / "
-        "Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
+    Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
+        "LookDownLimitExtension={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
-        g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.keepCharacterVisible.load());
+        g_settings.fieldLookDownLimitExtension.load(), g_settings.battleFov.load(), g_settings.battleDistance.load(),
+        g_settings.keepCharacterVisible.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
@@ -154,6 +160,8 @@ struct Patterns {
     static constexpr std::string_view FieldDistanceCamera = "0F 28 C8 48 8B CD E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B CE";
     // フィールド: 入力から求めた 1 フレームの回転量（縦と横の 2 箇所）を読み込んだ直後
     static constexpr std::string_view FieldRotation = "F3 0F 10 78 ?? 41 0F 2E F8 7A 02 74 19 48 8B 4F 50 E8 ?? ?? ?? ?? 48 8B 4F 50 F3 0F 58 C7";
+    // フィールド: カメラデータの上下回転の限界をラジアンに変換した直後（xmm1 が見下ろす側、xmm2 が見上げる側）
+    static constexpr std::string_view FieldPitchLimit = "F3 0F 10 50 ?? F3 0F 10 48 ?? F3 0F 59 0D ?? ?? ?? ?? F3 0F 59 15 ?? ?? ?? ?? F3 0F 5D CB";
     // フィールド: キャラクターの位置から注視点までのずれを返す関数（高さを xmm0 に読み込んだ直後）
     static constexpr std::string_view FieldTargetOffset = "48 8B 41 68 48 85 C0 75 31 F3 0F 10 15 ?? ?? ?? ?? 48 8B C2 F3 0F 10 0D ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? F3 0F 11 02 F3 0F 11 4A 04 F3 0F 11 52 08 C7 42 0C 00 00 00 00 C3 F3 0F 10 48 38 F3 0F 10 40 34 8B 40 30 89 02 48 8B C2";
     // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
@@ -217,6 +225,13 @@ void InstallHooks(std::span<uint8_t> text) {
     }
     if (auto r = Scan(text, Patterns::FieldTargetOffset); r.size() == 1) {
         Hook("Field target height", r[0] + 0x49, [](safetyhook::Context& c) { c.xmm0.f32[0] *= g_settings.fieldTargetHeight; });
+    }
+    // 見上げる側は限界の手前から注視点を持ち上げる動きに切り替わるため、見下ろす側だけを広げる
+    if (auto r = Scan(text, Patterns::FieldPitchLimit); r.size() == 1) {
+        Hook("Field look down limit", r[0] + 0x1A, [](safetyhook::Context& c) {
+            float& limit = c.xmm1.f32[0];
+            limit = std::max(limit, std::min(limit + g_settings.fieldLookDownLimitExtension * kDegToRad, kMaxPitch));
+        });
     }
 
     // 距離の書き戻しは、呼び出し先が距離設定関数であることを確認してからフックする
