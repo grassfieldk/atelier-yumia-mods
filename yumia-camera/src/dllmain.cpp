@@ -32,6 +32,7 @@ struct Settings {
     std::atomic<float> fieldRotationInertia{0.0f};
     std::atomic<float> fieldTargetHeight{1.0f};
     std::atomic<float> fieldLookDownLimitExtension{0.0f};
+    std::atomic<bool> fieldDisableLookUpRaise{false};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
     std::atomic<bool> keepCharacterVisible{false};
@@ -72,15 +73,17 @@ void LoadSettings() {
     g_settings.fieldRotationInertia = ReadFloat(L"Field", L"RotationInertiaTime", 0.0f, 1.0f, 0.0f);
     g_settings.fieldTargetHeight = ReadFloat(L"Field", L"TargetHeightMultiplier", 0.0f, 2.0f);
     g_settings.fieldLookDownLimitExtension = ReadFloat(L"Field", L"LookDownLimitExtension", 0.0f, 90.0f, 0.0f);
+    g_settings.fieldDisableLookUpRaise = GetPrivateProfileIntW(L"Field", L"DisableLookUpRaise", 0, g_iniPath.c_str()) != 0;
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
     Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
-        "LookDownLimitExtension={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
+        "LookDownLimitExtension={} DisableLookUpRaise={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
-        g_settings.fieldLookDownLimitExtension.load(), g_settings.battleFov.load(), g_settings.battleDistance.load(),
+        g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(),
+        g_settings.battleFov.load(), g_settings.battleDistance.load(),
         g_settings.keepCharacterVisible.load());
 }
 
@@ -163,7 +166,9 @@ struct Patterns {
     // フィールド: カメラデータの上下回転の限界をラジアンに変換した直後（xmm1 が見下ろす側、xmm2 が見上げる側）
     static constexpr std::string_view FieldPitchLimit = "F3 0F 10 50 ?? F3 0F 10 48 ?? F3 0F 59 0D ?? ?? ?? ?? F3 0F 59 15 ?? ?? ?? ?? F3 0F 5D CB";
     // フィールド: キャラクターの位置から注視点までのずれを返す関数（高さを xmm0 に読み込んだ直後）
-    static constexpr std::string_view FieldTargetOffset = "48 8B 41 68 48 85 C0 75 31 F3 0F 10 15 ?? ?? ?? ?? 48 8B C2 F3 0F 10 0D ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? F3 0F 11 02 F3 0F 11 4A 04 F3 0F 11 52 08 C7 42 0C 00 00 00 00 C3 F3 0F 10 48 38 F3 0F 10 40 34 8B 40 30 89 02 48 8B C2";
+    // フィールド: 見上げる角度に応じて注視点を持ち上げる関数の冒頭（有効フラグと角度のしきい値の判定）
+    static constexpr std::string_view FieldLookUpRaise = "80 7F 48 00 0F 84 ?? ?? ?? ?? F3 0F 10 47 40 F3 0F 59 05 ?? ?? ?? ?? 0F 2F F0 0F 83";
+    static constexpr std::string_view FieldTargetOffset ="48 8B 41 68 48 85 C0 75 31 F3 0F 10 15 ?? ?? ?? ?? 48 8B C2 F3 0F 10 0D ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? F3 0F 11 02 F3 0F 11 4A 04 F3 0F 11 52 08 C7 42 0C 00 00 00 00 C3 F3 0F 10 48 38 F3 0F 10 40 34 8B 40 30 89 02 48 8B C2";
     // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
     static constexpr std::string_view Battle = "0F 10 40 20 0F 29 45 90 0F 10 48 30 0F 29 4D A0 48 8B 4C CF 50 F3 44 0F 10 49 40 F3 44 0F 10 51 44 48 8B 01";
     // 写真モード: カメラの距離と角度から求めた非表示フラグ（sil）を書き込む箇所
@@ -238,6 +243,12 @@ void InstallHooks(std::span<uint8_t> text) {
         Hook("Field look down limit", r[0] + 0x1A, [](safetyhook::Context& c) {
             float& limit = c.xmm1.f32[0];
             limit = std::max(limit, std::min(limit + g_settings.fieldLookDownLimitExtension * kDegToRad, kMaxPitch));
+        });
+    }
+    if (auto r = Scan(text, Patterns::FieldLookUpRaise); r.size() == 1) {
+        // 有効フラグの je の直前で ZF を立て、持ち上げる処理を飛ばす
+        Hook("Field look up raise", r[0] + 4, [](safetyhook::Context& c) {
+            if (g_settings.fieldDisableLookUpRaise) c.rflags |= kZeroFlag;
         });
     }
 
