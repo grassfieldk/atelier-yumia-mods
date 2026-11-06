@@ -66,7 +66,14 @@ AtelierYumiaFix の FOV 設定と併用すると倍率が重なって適用さ�
 
 ### ビルドとインストール
 
-`mise.toml` の `YUMIA_DIR` をゲームのインストール先に合わせてから、次のコマンドを実行します。ビルド時に依存ライブラリの safetyhook（関数フックライブラリ）を GitHub から取得します。
+リポジトリ直下に `mise.local.toml` を作り、ゲームのインストール先を `YUMIA_DIR` に設定します。`mise.local.toml` は Git の管理対象外です。
+
+```toml
+[env]
+YUMIA_DIR = "C:/Program Files (x86)/Steam/steamapps/common/Atelier Yumia"
+```
+
+その後、次のコマンドを実行します。ビルド時に依存ライブラリの safetyhook（関数フックライブラリ）を GitHub から取得します。
 
 ```bash
 # mise を有効化したシェルで実行する

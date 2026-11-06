@@ -7,6 +7,7 @@
 - Mod ごとにリポジトリ直下へケバブケースのディレクトリを作る（例: `yumia-camera/`）
 - 各 Mod のディレクトリには `CMakeLists.txt`、`src/`、配布用の設定ファイルを置き、ルートの `CMakeLists.txt` から `add_subdirectory` する
 - ビルドやインストールなど利用者が実行する処理は `mise.toml` のタスクに定義し、タスクから呼び出すスクリプトは `cmake/` に置く
+- ゲームのインストール先など環境ごとの絶対パスはリポジトリに含めず、Git の管理対象外の `mise.local.toml` に書く
 
 
 ## 命名規則

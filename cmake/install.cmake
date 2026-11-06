@@ -1,6 +1,9 @@
 # mise の install / uninstall タスクから呼び出されるスクリプト
 # cmake -DACTION=install|uninstall -DGAME_DIR=<ゲームフォルダ> -DLOADER=dinput8|asi -DDLL=<DLL> -DINI=<INI> -P install.cmake
 
+if(GAME_DIR STREQUAL "")
+    message(FATAL_ERROR "ゲームフォルダが指定されていません、mise.local.toml の [env] に YUMIA_DIR を設定してください")
+endif()
 if(NOT IS_DIRECTORY "${GAME_DIR}")
     message(FATAL_ERROR "ゲームフォルダが見つかりません: ${GAME_DIR}")
 endif()
