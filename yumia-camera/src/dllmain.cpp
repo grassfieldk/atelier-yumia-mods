@@ -45,8 +45,8 @@ struct Settings {
 // 倍率適用後の視野角の上限（ラジアン、約 172 度）
 constexpr float kMaxFov = 3.0f;
 constexpr float kDegToRad = 0.017453292f;
-// 見下ろす限界を広げたときの上限（ラジアン、89 度）、真下でカメラの向きが反転しないようにする
-constexpr float kMaxPitch = 89.0f * kDegToRad;
+// 見下ろす限界を広げたときの上限（ラジアン、85 度）、いっぱいまで見下ろしたときにカメラの向きが反転しないようにする
+constexpr float kMaxPitch = 85.0f * kDegToRad;
 
 fs::path g_iniPath;
 std::ofstream g_log;
