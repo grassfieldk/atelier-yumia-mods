@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -198,6 +199,12 @@ struct Patterns {
     static constexpr std::string_view MapScroll = "41 0F 28 C2 41 0F 54 C5 41 0F 2F C6 73 ?? 41 0F 28 C1 41 0F 54 C5 41 0F 2F C6 73 ?? F3 0F 10 44 24 ?? 41 0F 54 C5";
     // 右スティックの入力を返す関数の呼び出し（マップでは使われていないため、他の画面の処理から呼び出し先を求める）
     static constexpr std::string_view RightStick = "41 B9 ?? ?? ?? ?? 48 89 7C 24 20 4C 8D 45 77 48 8B C8 48 8D 55 67 E8";
+    // 一時メモリのブロックを確保し直す関数の冒頭（rcx がアロケーター、rdx が古いブロック、r8 が大きさ）
+    static constexpr std::string_view PoolReallocEntry = "4C 89 44 24 18 48 89 54 24 10 55 41 56 48 83 EC 48 4D 8B F0 48 8B E9 4C 3B 41 18 76 0A";
+    // 一時メモリのブロックを解放する関数の冒頭（rdx が解放するブロック）
+    static constexpr std::string_view PoolFree = "48 83 EC 28 48 85 D2 74 ?? 48 8B 41 18 48 89 5C 24 30 48 89 74 24 38 48 89 7C 24 20 48 8D 79 30 8B 34 02";
+    // 一時メモリのブロックを確保し直す関数で、古いブロックの内容を新しいブロックへコピーした直後（rsi が新しいブロック、rbp がアロケーター）
+    static constexpr std::string_view PoolRealloc = "48 85 C0 74 0E 4D 8B C6 48 8B D0 48 8B CE E8 ?? ?? ?? ?? 48 8B C6 48 8B 74 24 40 48 83 C4 48 41 5E 5D C3";
 };
 
 constexpr uintptr_t kZeroFlag = 0x40;
@@ -441,6 +448,70 @@ void InstallMapHooks(std::span<uint8_t> text) {
     });
 }
 
+using PoolFreeFn = void (*)(void* pool, void* block);
+
+// ブロックに収まらない大きさのときに代わりに確保したメモリと、その大きさ
+struct LargeBlocks {
+    std::mutex mutex;
+    std::unordered_map<void*, size_t> sizes;
+    uint8_t* ret = nullptr;  // 確保し直す関数から呼び出し元へ戻る ret 命令
+} g_largeBlocks;
+
+void FreePoolBlock(uintptr_t pool, void* block) {
+    auto free = (*reinterpret_cast<PoolFreeFn**>(pool))[0x58 / 8];
+    free(reinterpret_cast<void*>(pool), block);
+}
+
+// ゲームの一時メモリは 4 MB のブロックを固定数持ち、確保し直しても古いブロックを解放しない
+// 配列を何度も広げる処理でブロックを使い切ったり、配列が 1 ブロックに収まらなくなったりすると、
+// 確保に失敗したまま書き込んで落ちる
+// コピーが終わった時点で古いブロックを解放し、ブロックに収まらない大きさは通常のメモリで確保する
+void InstallPoolReallocFix(std::span<uint8_t> text) {
+    auto entry = Scan(text, Patterns::PoolReallocEntry);
+    auto copied = Scan(text, Patterns::PoolRealloc);
+    auto free = Scan(text, Patterns::PoolFree);
+    if (entry.size() != 1 || copied.size() != 1 || free.size() != 1) {
+        Log("Pool realloc: パターンが見つかりません");
+        return;
+    }
+    g_largeBlocks.ret = entry[0] + 0x26;
+    Hook("Pool realloc large", entry[0], [](safetyhook::Context& c) {
+        size_t blockSize = *reinterpret_cast<size_t*>(c.rcx + 0x18);
+        size_t size = c.r8;
+        if (size <= blockSize) return;
+        auto block = VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (block) {
+            auto oldBlock = reinterpret_cast<void*>(c.rdx);
+            if (oldBlock) {
+                size_t oldSize = blockSize;
+                {
+                    std::lock_guard lock(g_largeBlocks.mutex);
+                    if (auto it = g_largeBlocks.sizes.find(oldBlock); it != g_largeBlocks.sizes.end()) oldSize = it->second;
+                }
+                std::memcpy(block, oldBlock, std::min(size, oldSize));
+                FreePoolBlock(c.rcx, oldBlock);
+            }
+            std::lock_guard lock(g_largeBlocks.mutex);
+            g_largeBlocks.sizes[block] = size;
+        }
+        c.rax = reinterpret_cast<uintptr_t>(block);
+        c.rip = reinterpret_cast<uintptr_t>(g_largeBlocks.ret);
+    });
+    Hook("Pool realloc", copied[0] + 0x13, [](safetyhook::Context& c) {
+        auto oldBlock = *reinterpret_cast<void**>(c.rsp + 0x68);
+        if (oldBlock && c.rsi) FreePoolBlock(c.rbp, oldBlock);
+    });
+    Hook("Pool free", free[0], [](safetyhook::Context& c) {
+        auto block = reinterpret_cast<void*>(c.rdx);
+        if (!block) return;
+        std::lock_guard lock(g_largeBlocks.mutex);
+        if (g_largeBlocks.sizes.erase(block)) {
+            VirtualFree(block, 0, MEM_RELEASE);
+            c.rdx = 0;
+        }
+    });
+}
+
 DWORD WINAPI Init(LPVOID) {
     LoadSettings();
 
@@ -461,6 +532,7 @@ DWORD WINAPI Init(LPVOID) {
     InstallBattleButtonHook(text);
     InstallPhotoHooks(text);
     InstallMapHooks(text);
+    InstallPoolReallocFix(text);
     Log("初期化完了");
     WatchSettings();
 }
