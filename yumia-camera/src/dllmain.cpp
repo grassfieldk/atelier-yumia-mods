@@ -36,6 +36,7 @@ struct Settings {
     std::atomic<float> fieldStickDeadZone{1.0f};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
+    std::atomic<bool> battleSwapGuardAndSwitch{false};
     std::atomic<bool> keepCharacterVisible{false};
     std::atomic<float> mapRightStickScroll{0.0f};
 } g_settings;
@@ -79,16 +80,17 @@ void LoadSettings() {
     g_settings.fieldStickDeadZone = ReadFloat(L"Field", L"StickDeadZoneMultiplier", 0.0f, 1.0f);
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
+    g_settings.battleSwapGuardAndSwitch = GetPrivateProfileIntW(L"Battle", L"SwapGuardAndSwitch", 0, g_iniPath.c_str()) != 0;
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
     g_settings.mapRightStickScroll = ReadFloat(L"Map", L"RightStickScrollSpeed", 0.0f, 5.0f, 0.0f);
     Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
-        "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={} "
+        "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} SwapGuardAndSwitch={} / PhotoMode KeepCharacterVisible={} "
         "/ Map RightStickScrollSpeed={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
         g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(), g_settings.fieldStickDeadZone.load(),
-        g_settings.battleFov.load(), g_settings.battleDistance.load(),
+        g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.battleSwapGuardAndSwitch.load(),
         g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load());
 }
 
@@ -180,6 +182,8 @@ struct Patterns {
     static constexpr std::string_view FieldStickCurve = "80 7B 2F 00 48 8B CB 74 13 F3 41 0F 10 14 24 E8 ?? ?? ?? ?? F3 41 0F 10 55 00 EB 0F F3 0F 10 55 00 E8 ?? ?? ?? ?? F3 41 0F 10 17 0F 28 CF 48 8B CB 44 0F 28 C0 E8";
     // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
     static constexpr std::string_view Battle = "0F 10 40 20 0F 29 45 90 0F 10 48 30 0F 29 4D A0 48 8B 4C CF 50 F3 44 0F 10 49 40 F3 44 0F 10 51 44 48 8B 01";
+    // 操作名のハッシュからボタン割り当てを探す関数の冒頭
+    static constexpr std::string_view FindKeyAssign = "8B 52 0C 4C 8B D1 49 BB B3 01 00 00 00 01 00 00 44 0F B6 CA 48 B8 25 23 22 84 E4 9C F2 CB 4C 33 C8 8B C2 4D 0F AF CB C1 E8 08 44 0F B6 C0 8B C2 4D 33 C8 C1 E8 10 4D 8B 82 C0 00 00 00";
     // 写真モード: カメラの距離と角度から求めた非表示フラグ（sil）を書き込む箇所
     static constexpr std::string_view PhotoHide = "40 88 B3 ?? ?? ?? ?? 48 8B B4 24 ?? ?? ?? ?? 48 8B AC 24 ?? ?? ?? ?? EB ?? C6 81 ?? ?? ?? ?? 00";
     // キャラクターのフェード: カメラが近いと判定したら透明度の目標を 0 にする分岐（判定が 2 系統ある）
@@ -322,6 +326,51 @@ void InstallBattleHook(std::span<uint8_t> text) {
     });
 }
 
+// 戦闘の操作名のハッシュ（ガード、交代リストを開く）
+constexpr uint32_t kGuardKeyAssign = 0x8AAC30FE;
+constexpr uint32_t kSwitchKeyAssign = 0x6682F1F0;
+// 見つかった割り当てを返す直前（rax が割り当てを持つノード、edx が探している操作名のハッシュ、r10 が割り当ての一覧）
+constexpr size_t kFindKeyAssignReturn = 0x9A;
+constexpr size_t kKeyAssignOffset = 0x14;
+
+// 1 つの操作のボタン割り当て（パッド、キーボード、マウスの順に、種類とボタンの番号）
+struct KeyAssign {
+    uint32_t bindings[3][2];
+};
+using FindKeyAssignFn = KeyAssign* (*)(void* table, const void* name);
+FindKeyAssignFn g_findKeyAssign = nullptr;
+
+void InstallBattleButtonHook(std::span<uint8_t> text) {
+    auto r = Scan(text, Patterns::FindKeyAssign);
+    if (r.size() != 1 || std::memcmp(r[0] + kFindKeyAssignReturn, "\x48\x83\xC0\x14\xC3", 5) != 0) {
+        Log("Battle guard switch: パターンが見つかりません");
+        return;
+    }
+    g_findKeyAssign = reinterpret_cast<FindKeyAssignFn>(r[0]);
+    // ガードと交代のどちらかを探しているときは、パッドの割り当てだけをもう一方のものに差し替えた写しを返す
+    Hook("Battle guard switch", r[0] + kFindKeyAssignReturn, [](safetyhook::Context& c) {
+        thread_local bool searching = false;
+        thread_local KeyAssign swapped[2];
+        if (searching || !g_settings.battleSwapGuardAndSwitch) return;
+        auto hash = static_cast<uint32_t>(c.rdx);
+        if (hash != kGuardKeyAssign && hash != kSwitchKeyAssign) return;
+        bool guard = hash == kGuardKeyAssign;
+        struct {
+            const char* text;
+            uint32_t length;
+            uint32_t hash;
+        } other{nullptr, 0, guard ? kSwitchKeyAssign : kGuardKeyAssign};
+        searching = true;
+        KeyAssign* otherAssign = g_findKeyAssign(reinterpret_cast<void*>(c.r10), &other);
+        searching = false;
+        if (!otherAssign) return;
+        KeyAssign& result = swapped[guard ? 0 : 1];
+        result = *reinterpret_cast<KeyAssign*>(c.rax + kKeyAssignOffset);
+        std::memcpy(result.bindings[0], otherAssign->bindings[0], sizeof(result.bindings[0]));
+        c.rax = reinterpret_cast<uintptr_t>(&result) - kKeyAssignOffset;
+    });
+}
+
 void InstallPhotoHooks(std::span<uint8_t> text) {
     if (auto r = Scan(text, Patterns::PhotoHide); r.size() == 1) {
         Hook("Photo hide", r[0], [](safetyhook::Context& c) {
@@ -409,6 +458,7 @@ DWORD WINAPI Init(LPVOID) {
 
     InstallHooks(text);
     InstallBattleHook(text);
+    InstallBattleButtonHook(text);
     InstallPhotoHooks(text);
     InstallMapHooks(text);
     Log("初期化完了");
