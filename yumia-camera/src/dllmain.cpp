@@ -33,6 +33,7 @@ struct Settings {
     std::atomic<float> fieldTargetHeight{1.0f};
     std::atomic<float> fieldLookDownLimitExtension{0.0f};
     std::atomic<bool> fieldDisableLookUpRaise{false};
+    std::atomic<float> fieldStickDeadZone{1.0f};
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
     std::atomic<bool> keepCharacterVisible{false};
@@ -74,15 +75,16 @@ void LoadSettings() {
     g_settings.fieldTargetHeight = ReadFloat(L"Field", L"TargetHeightMultiplier", 0.0f, 2.0f);
     g_settings.fieldLookDownLimitExtension = ReadFloat(L"Field", L"LookDownLimitExtension", 0.0f, 90.0f, 0.0f);
     g_settings.fieldDisableLookUpRaise = GetPrivateProfileIntW(L"Field", L"DisableLookUpRaise", 0, g_iniPath.c_str()) != 0;
+    g_settings.fieldStickDeadZone = ReadFloat(L"Field", L"StickDeadZoneMultiplier", 0.0f, 1.0f);
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
     Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
-        "LookDownLimitExtension={} DisableLookUpRaise={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
+        "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
-        g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(),
+        g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(), g_settings.fieldStickDeadZone.load(),
         g_settings.battleFov.load(), g_settings.battleDistance.load(),
         g_settings.keepCharacterVisible.load());
 }
@@ -165,10 +167,14 @@ struct Patterns {
     static constexpr std::string_view FieldRotation = "F3 0F 10 78 ?? 41 0F 2E F8 7A 02 74 19 48 8B 4F 50 E8 ?? ?? ?? ?? 48 8B 4F 50 F3 0F 58 C7";
     // フィールド: カメラデータの上下回転の限界をラジアンに変換した直後（xmm1 が見下ろす側、xmm2 が見上げる側）
     static constexpr std::string_view FieldPitchLimit = "F3 0F 10 50 ?? F3 0F 10 48 ?? F3 0F 59 0D ?? ?? ?? ?? F3 0F 59 15 ?? ?? ?? ?? F3 0F 5D CB";
-    // フィールド: キャラクターの位置から注視点までのずれを返す関数（高さを xmm0 に読み込んだ直後）
     // フィールド: 見上げる角度に応じて注視点を持ち上げる関数の冒頭（有効フラグと角度のしきい値の判定）
     static constexpr std::string_view FieldLookUpRaise = "80 7F 48 00 0F 84 ?? ?? ?? ?? F3 0F 10 47 40 F3 0F 59 05 ?? ?? ?? ?? 0F 2F F0 0F 83";
+    // フィールド: キャラクターの位置から注視点までのずれを返す関数（高さを xmm0 に読み込んだ直後）
     static constexpr std::string_view FieldTargetOffset ="48 8B 41 68 48 85 C0 75 31 F3 0F 10 15 ?? ?? ?? ?? 48 8B C2 F3 0F 10 0D ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? F3 0F 11 02 F3 0F 11 4A 04 F3 0F 11 52 08 C7 42 0C 00 00 00 00 C3 F3 0F 10 48 38 F3 0F 10 40 34 8B 40 30 89 02 48 8B C2";
+    // フィールド: カメラ操作のスティックの縦横どちらかがしきい値を超えたかの判定（xmm0 が入力の絶対値、xmm8 がしきい値、2 箇所）
+    static constexpr std::string_view FieldStickThreshold = "44 0F 2F C9 F3 0F 10 35 ?? ?? ?? ?? 0F 28 C1 76 03 0F 57 C6 F3 44 0F 10 05 ?? ?? ?? ?? 41 0F 2F C0 0F 29 7C 24 70 F3 0F 10 7C 24 20 0F 87 ?? ?? ?? ?? 44 0F 2F CF 0F 28 C7 76 03 0F 57 C6 41 0F 2F C0 0F 87";
+    // フィールド: スティックの入力をデッドゾーン（xmm2）の外側から曲線で立ち上げる関数の呼び出し（射撃中の横、通常の横、縦の 3 箇所）
+    static constexpr std::string_view FieldStickCurve = "80 7B 2F 00 48 8B CB 74 13 F3 41 0F 10 14 24 E8 ?? ?? ?? ?? F3 41 0F 10 55 00 EB 0F F3 0F 10 55 00 E8 ?? ?? ?? ?? F3 41 0F 10 17 0F 28 CF 48 8B CB 44 0F 28 C0 E8";
     // 戦闘: カメラの視点・注視点・視野角を読み込んだ直後
     static constexpr std::string_view Battle = "0F 10 40 20 0F 29 45 90 0F 10 48 30 0F 29 4D A0 48 8B 4C CF 50 F3 44 0F 10 49 40 F3 44 0F 10 51 44 48 8B 01";
     // 写真モード: カメラの距離と角度から求めた非表示フラグ（sil）を書き込む箇所
@@ -250,6 +256,21 @@ void InstallHooks(std::span<uint8_t> text) {
         Hook("Field look up raise", r[0] + 4, [](safetyhook::Context& c) {
             if (g_settings.fieldDisableLookUpRaise) c.rflags |= kZeroFlag;
         });
+    }
+    // スティックの入力は、しきい値の判定を通った後にデッドゾーンの外側から曲線で立ち上がるため、両方を狭める
+    if (auto r = Scan(text, Patterns::FieldStickThreshold); r.size() == 1) {
+        // xmm8 は後でマウスの感度にも使われるため、しきい値ではなく比較する入力の側を書き換える
+        auto threshold = [](safetyhook::Context& c) {
+            float& value = c.xmm0.f32[0];
+            value = value > c.xmm8.f32[0] * g_settings.fieldStickDeadZone ? c.xmm8.f32[0] + 1.0f : 0.0f;
+        };
+        Hook("Field stick threshold", r[0] + 0x1D, threshold);
+        Hook("Field stick threshold", r[0] + 0x3E, threshold);
+    }
+    if (auto r = Scan(text, Patterns::FieldStickCurve); r.size() == 1) {
+        for (int offset : {0x0F, 0x21, 0x35}) {
+            Hook("Field stick dead zone", r[0] + offset, [](safetyhook::Context& c) { c.xmm2.f32[0] *= g_settings.fieldStickDeadZone; });
+        }
     }
 
     // 距離の書き戻しは、呼び出し先が距離設定関数であることを確認してからフックする
