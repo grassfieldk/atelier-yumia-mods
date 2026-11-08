@@ -37,6 +37,7 @@ struct Settings {
     std::atomic<float> battleFov{1.0f};
     std::atomic<float> battleDistance{1.0f};
     std::atomic<bool> keepCharacterVisible{false};
+    std::atomic<float> mapRightStickScroll{0.0f};
 } g_settings;
 
 // 倍率適用後の視野角の上限（ラジアン、約 172 度）
@@ -79,14 +80,16 @@ void LoadSettings() {
     g_settings.battleFov = ReadFloat(L"Battle", L"FovMultiplier", 0.2f, 3.0f);
     g_settings.battleDistance = ReadFloat(L"Battle", L"DistanceMultiplier", 0.1f, 10.0f);
     g_settings.keepCharacterVisible = GetPrivateProfileIntW(L"PhotoMode", L"KeepCharacterVisible", 0, g_iniPath.c_str()) != 0;
+    g_settings.mapRightStickScroll = ReadFloat(L"Map", L"RightStickScrollSpeed", 0.0f, 5.0f, 0.0f);
     Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
-        "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={}",
+        "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} / PhotoMode KeepCharacterVisible={} "
+        "/ Map RightStickScrollSpeed={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
         g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(), g_settings.fieldStickDeadZone.load(),
         g_settings.battleFov.load(), g_settings.battleDistance.load(),
-        g_settings.keepCharacterVisible.load());
+        g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
@@ -181,6 +184,16 @@ struct Patterns {
     static constexpr std::string_view PhotoHide = "40 88 B3 ?? ?? ?? ?? 48 8B B4 24 ?? ?? ?? ?? 48 8B AC 24 ?? ?? ?? ?? EB ?? C6 81 ?? ?? ?? ?? 00";
     // キャラクターのフェード: カメラが近いと判定したら透明度の目標を 0 にする分岐（判定が 2 系統ある）
     static constexpr std::string_view CameraFade = "80 7C 24 20 00 0F 57 FF 0F 85 ?? ?? ?? ?? 80 BB ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 33 D2 48 8B 48 40 E8";
+    // マップ: カーソル移動のために左スティックを読む箇所（入力管理を返す関数の呼び出しと、マップの操作割り当ての番号を含む）
+    static constexpr std::string_view MapCursorStick = "E8 ?? ?? ?? ?? 48 8D 4D 07 33 F6 48 89 4C 24 20 4C 8D 45 BB 48 8B C8 48 89 75 07 41 B9 ?? ?? ?? ?? 48 89 75 0F 48 8D 55 B7 E8";
+    // マップ: カーソルの移動量を求める箇所（xmm2 が速さ、xmm7 が経過時間、xmm0 がマップ側の係数）
+    static constexpr std::string_view MapCursorSpeed = "F3 0F 59 15 ?? ?? ?? ?? 0F 28 DF 48 8B CB F3 0F 10 83 ?? ?? ?? ?? 0F 28 CA F3 0F 59 55 ?? F3 0F 59 CE F3 0F 59 D7 F3 0F 59 CF F3 0F 59 D0 F3 0F 59 C8 E8";
+    // マップ: カーソルの移動処理で、スティックの入力があるか（r15b）を求めた直後
+    static constexpr std::string_view MapCursorInput = "45 32 E4 C7 44 24 28 00 00 00 00 45 0F 57 FF C7 44 24 2C 00 00 00 00 33 D2 48 89 B4 24 ?? ?? ?? ?? 41 B8";
+    // マップ: カーソルが画面端を越えた分（xmm10、xmm9）だけ地図をスクロールするかの判定
+    static constexpr std::string_view MapScroll = "41 0F 28 C2 41 0F 54 C5 41 0F 2F C6 73 ?? 41 0F 28 C1 41 0F 54 C5 41 0F 2F C6 73 ?? F3 0F 10 44 24 ?? 41 0F 54 C5";
+    // 右スティックの入力を返す関数の呼び出し（マップでは使われていないため、他の画面の処理から呼び出し先を求める）
+    static constexpr std::string_view RightStick = "41 B9 ?? ?? ?? ?? 48 89 7C 24 20 4C 8D 45 77 48 8B C8 48 8D 55 67 E8";
 };
 
 constexpr uintptr_t kZeroFlag = 0x40;
@@ -331,6 +344,54 @@ void InstallPhotoHooks(std::span<uint8_t> text) {
     }
 }
 
+using GetInputFn = void* (*)();
+using GetStickFn = void (*)(void* input, float* x, float* y, int32_t keyAssign, const void* option);
+
+// 右スティックの入力から求めた 1 フレームの地図のスクロール量
+struct MapScrollState {
+    GetInputFn getInput = nullptr;
+    GetStickFn getRightStick = nullptr;
+    int32_t keyAssign = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+} g_mapScroll;
+
+void InstallMapHooks(std::span<uint8_t> text) {
+    auto stick = Scan(text, Patterns::MapCursorStick);
+    auto speed = Scan(text, Patterns::MapCursorSpeed);
+    auto input = Scan(text, Patterns::MapCursorInput);
+    auto scroll = Scan(text, Patterns::MapScroll);
+    auto right = Scan(text, Patterns::RightStick);
+    if (stick.size() != 1 || speed.size() != 1 || input.size() != 1 || scroll.size() != 1 || right.size() != 1) {
+        Log("Map scroll: パターンが見つかりません");
+        return;
+    }
+    g_mapScroll.getInput = reinterpret_cast<GetInputFn>(CallTarget(stick[0]));
+    g_mapScroll.keyAssign = *reinterpret_cast<int32_t*>(stick[0] + 0x1D);
+    g_mapScroll.getRightStick = reinterpret_cast<GetStickFn>(CallTarget(right[0] + 0x16));
+    // カーソルを画面端の外へ動かしたときと同じ量を、右スティックを倒した方向へのスクロール量とする
+    Hook("Map scroll speed", speed[0] + 0x16, [](safetyhook::Context& c) {
+        g_mapScroll.x = g_mapScroll.y = 0.0f;
+        float multiplier = g_settings.mapRightStickScroll;
+        if (multiplier <= 0.0f) return;
+        float x = 0.0f, y = 0.0f;
+        const uint64_t option[2]{};
+        g_mapScroll.getRightStick(g_mapScroll.getInput(), &x, &y, g_mapScroll.keyAssign, option);
+        float amount = c.xmm2.f32[0] * c.xmm7.f32[0] * c.xmm0.f32[0] * multiplier;
+        g_mapScroll.x = -x * amount;
+        g_mapScroll.y = -y * amount;
+    });
+    // 左スティックの入力がないと移動処理がスクロールの前で終わるため、入力があるものとして扱う
+    Hook("Map scroll input", input[0] + 0x17, [](safetyhook::Context& c) {
+        if (g_mapScroll.x != 0.0f || g_mapScroll.y != 0.0f) c.r15 |= 1;
+    });
+    Hook("Map scroll", scroll[0], [](safetyhook::Context& c) {
+        c.xmm10.f32[0] += g_mapScroll.x;
+        c.xmm9.f32[0] += g_mapScroll.y;
+        g_mapScroll.x = g_mapScroll.y = 0.0f;
+    });
+}
+
 DWORD WINAPI Init(LPVOID) {
     LoadSettings();
 
@@ -349,6 +410,7 @@ DWORD WINAPI Init(LPVOID) {
     InstallHooks(text);
     InstallBattleHook(text);
     InstallPhotoHooks(text);
+    InstallMapHooks(text);
     Log("初期化完了");
     WatchSettings();
 }
