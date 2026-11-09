@@ -42,15 +42,16 @@ void LoadSettings() {
     g_settings.battleSwapGuardAndSwitch = ReadBool(L"Battle", L"SwapGuardAndSwitch");
     g_settings.keepCharacterVisible = ReadBool(L"PhotoMode", L"KeepCharacterVisible");
     g_settings.mapRightStickScroll = ReadFloat(L"Map", L"RightStickScrollSpeed", 0.0f, 5.0f, 0.0f);
+    g_settings.housingMoveOutsideArea = ReadBool(L"Housing", L"MoveOutsideArea");
     Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
         "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} SwapGuardAndSwitch={} / PhotoMode KeepCharacterVisible={} "
-        "/ Map RightStickScrollSpeed={}",
+        "/ Map RightStickScrollSpeed={} / Housing MoveOutsideArea={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
         g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(), g_settings.fieldStickDeadZone.load(),
         g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.battleSwapGuardAndSwitch.load(),
-        g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load());
+        g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load(), g_settings.housingMoveOutsideArea.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
@@ -86,6 +87,7 @@ DWORD WINAPI Init(LPVOID) {
     InstallBattleHooks(text);
     InstallPhotoHooks(text);
     InstallMapHooks(text);
+    InstallHousingHooks(text);
     InstallPoolReallocFix(text);
     Log("初期化完了");
     WatchSettings();

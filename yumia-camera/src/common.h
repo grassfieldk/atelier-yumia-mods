@@ -31,6 +31,7 @@ struct Settings {
     std::atomic<bool> battleSwapGuardAndSwitch{false};
     std::atomic<bool> keepCharacterVisible{false};
     std::atomic<float> mapRightStickScroll{0.0f};
+    std::atomic<bool> housingMoveOutsideArea{false};
 };
 extern Settings g_settings;
 
@@ -64,4 +65,5 @@ void InstallFieldHooks(std::span<uint8_t> text);
 void InstallBattleHooks(std::span<uint8_t> text);
 void InstallPhotoHooks(std::span<uint8_t> text);
 void InstallMapHooks(std::span<uint8_t> text);
+void InstallHousingHooks(std::span<uint8_t> text);
 void InstallPoolReallocFix(std::span<uint8_t> text);

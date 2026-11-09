@@ -51,6 +51,8 @@ constexpr std::string_view MapCursorInput = "45 32 E4 C7 44 24 28 00 00 00 00 45
 constexpr std::string_view MapScroll = "41 0F 28 C2 41 0F 54 C5 41 0F 2F C6 73 ?? 41 0F 28 C1 41 0F 54 C5 41 0F 2F C6 73 ?? F3 0F 10 44 24 ?? 41 0F 54 C5";
 // 右スティックの入力を返す関数の呼び出し（マップでは使われていないため、他の画面の処理から呼び出し先を求める）
 constexpr std::string_view RightStick = "41 B9 ?? ?? ?? ?? 48 89 7C 24 20 4C 8D 45 77 48 8B C8 48 8D 55 67 E8";
+// ハウジング: キャラクターの速度をエリア内に収める関数で、エリアの範囲を取得する箇所（2 つ目の呼び出しが返す rax がエリアの範囲で、0 なら制限しない）
+constexpr std::string_view HousingMoveClamp = "E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 8B D8 48 85 C0 0F 84 ?? ?? ?? ?? 49 8B 4F 08 0F 28 D6 F3 0F 59 91 E8 00 00 00";
 // 一時メモリのブロックを確保し直す関数の冒頭（rcx がアロケーター、rdx が古いブロック、r8 が大きさ）
 constexpr std::string_view PoolReallocEntry = "4C 89 44 24 18 48 89 54 24 10 55 41 56 48 83 EC 48 4D 8B F0 48 8B E9 4C 3B 41 18 76 0A";
 // 一時メモリのブロックを解放する関数の冒頭（rdx が解放するブロック）
