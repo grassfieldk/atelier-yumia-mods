@@ -14,6 +14,7 @@
 - 写真モード: カメラを近づけたり角度をつけたりしたときにキャラクターが消える処理の無効化
 - マップ画面: 右スティックによる地図の表示範囲の移動
 - ハウジング: キャラクターがエリアの外へ移動できないようにする制限の解除、キャラクターの非表示
+- 画面全体: 画面の周囲を暗くする周辺減光（ビネット）の強さ
 
 設定ファイルはゲーム起動中に保存すると自動で再読み込みされるため、ゲームを見ながら調整できます。
 
@@ -60,6 +61,9 @@ RightStickScrollSpeed = 0.0
 [Housing]
 MoveOutsideArea = 0
 HideCharacter = 0
+
+[Graphics]
+VignetteStrength = 1.0
 ```
 
 `RotationSpeedMultiplier` は、ゲームのオプションで設定したカメラ速度に対する倍率です。`RotationAcceleration` を設定すると、カメラを回し続けたときに `RotationAccelerationTime` 秒かけて速度が上がります。たとえば `RotationAcceleration` が 0.5、`RotationAccelerationTime` が 1.0 なら、回し始めから 1 秒後に 1.5 倍の速度になります。`RotationInertiaTime` を設定すると、スティックを離した後もカメラがすぐには止まらず、回していた速さによらず `RotationInertiaTime` 秒かけて減速して止まります。
@@ -81,6 +85,8 @@ HideCharacter = 0
 `MoveOutsideArea` を 1 にすると、ハウジング中にキャラクターがエリアの外へも歩いて出られるようになります。設置物を置ける範囲はゲーム本来のままです。
 
 `HideCharacter` を 1 にすると、ハウジング中は操作しているキャラクターが表示されなくなり、設置物の配置を確認しやすくなります。ハウジングを終えると元の表示に戻ります。
+
+`VignetteStrength` は、画面の周囲を暗くする周辺減光（ビネット）の強さの倍率です。0 にすると周辺減光がなくなります。この値はカメラが動いたときに反映されます。
 
 AtelierYumiaFix の FOV 設定と併用すると倍率が重なって適用されるため、どちらか一方の視野角を 1.0 にしてください。
 

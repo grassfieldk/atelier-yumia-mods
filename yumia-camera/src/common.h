@@ -33,6 +33,7 @@ struct Settings {
     std::atomic<float> mapRightStickScroll{0.0f};
     std::atomic<bool> housingMoveOutsideArea{false};
     std::atomic<bool> housingHideCharacter{false};
+    std::atomic<float> vignetteStrength{1.0f};
 };
 extern Settings g_settings;
 
@@ -67,4 +68,5 @@ void InstallBattleHooks(std::span<uint8_t> text);
 void InstallPhotoHooks(std::span<uint8_t> text);
 void InstallMapHooks(std::span<uint8_t> text);
 void InstallHousingHooks(std::span<uint8_t> text);
+void InstallGraphicsHooks(std::span<uint8_t> text);
 void InstallPoolReallocFix(std::span<uint8_t> text);
