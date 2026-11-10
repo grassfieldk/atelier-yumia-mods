@@ -53,6 +53,12 @@ constexpr std::string_view MapScroll = "41 0F 28 C2 41 0F 54 C5 41 0F 2F C6 73 ?
 constexpr std::string_view RightStick = "41 B9 ?? ?? ?? ?? 48 89 7C 24 20 4C 8D 45 77 48 8B C8 48 8D 55 67 E8";
 // ハウジング: キャラクターの速度をエリア内に収める関数で、エリアの範囲を取得する箇所（2 つ目の呼び出しが返す rax がエリアの範囲で、0 なら制限しない）
 constexpr std::string_view HousingMoveClamp = "E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 8B D8 48 85 C0 0F 84 ?? ?? ?? ?? 49 8B 4F 08 0F 28 D6 F3 0F 59 91 E8 00 00 00";
+// 操作中のキャラクターを返す関数の冒頭（キャラクターの種類を確かめてから返す）
+constexpr std::string_view PlayerCharacter = "40 53 48 83 EC 20 48 8B 1D ?? ?? ?? ?? 48 85 DB 74 30 48 8B 5B 30 48 85 DB 74 27 48 8B 03 48 8B CB FF 50 08 48 83 38 00 74 18 81 78 0C 0D 01 92 A2 75 0F 83 78 08 0A";
+// 写真モード: キャラクターのモデルを取得し、表示または非表示にする箇所（モデルの取得、表示、非表示の呼び出しを含む）
+constexpr std::string_view PhotoCharacterVisible = "48 8B 8B E8 00 00 00 48 85 C9 74 1E E8 ?? ?? ?? ?? 48 85 C0 74 14 48 8B C8 40 84 FF 74 07 E8 ?? ?? ?? ?? EB 05 E8";
+// キャラクターの移動処理で、移動後の位置をキャラクターに設定する直前
+constexpr std::string_view CharacterMove = "48 8B 8B A0 00 00 00 48 8D 54 24 40 E8 ?? ?? ?? ?? 48 8B 8B 00 01 00 00 48 8B 01 FF 50 08 83 F8 06";
 // 一時メモリのブロックを確保し直す関数の冒頭（rcx がアロケーター、rdx が古いブロック、r8 が大きさ）
 constexpr std::string_view PoolReallocEntry = "4C 89 44 24 18 48 89 54 24 10 55 41 56 48 83 EC 48 4D 8B F0 48 8B E9 4C 3B 41 18 76 0A";
 // 一時メモリのブロックを解放する関数の冒頭（rdx が解放するブロック）

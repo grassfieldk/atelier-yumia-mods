@@ -32,6 +32,7 @@ struct Settings {
     std::atomic<bool> keepCharacterVisible{false};
     std::atomic<float> mapRightStickScroll{0.0f};
     std::atomic<bool> housingMoveOutsideArea{false};
+    std::atomic<bool> housingHideCharacter{false};
 };
 extern Settings g_settings;
 

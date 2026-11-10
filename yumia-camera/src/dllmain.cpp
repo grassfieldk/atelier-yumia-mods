@@ -43,15 +43,17 @@ void LoadSettings() {
     g_settings.keepCharacterVisible = ReadBool(L"PhotoMode", L"KeepCharacterVisible");
     g_settings.mapRightStickScroll = ReadFloat(L"Map", L"RightStickScrollSpeed", 0.0f, 5.0f, 0.0f);
     g_settings.housingMoveOutsideArea = ReadBool(L"Housing", L"MoveOutsideArea");
+    g_settings.housingHideCharacter = ReadBool(L"Housing", L"HideCharacter");
     Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
         "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} SwapGuardAndSwitch={} / PhotoMode KeepCharacterVisible={} "
-        "/ Map RightStickScrollSpeed={} / Housing MoveOutsideArea={}",
+        "/ Map RightStickScrollSpeed={} / Housing MoveOutsideArea={} HideCharacter={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
         g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(), g_settings.fieldStickDeadZone.load(),
         g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.battleSwapGuardAndSwitch.load(),
-        g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load(), g_settings.housingMoveOutsideArea.load());
+        g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load(), g_settings.housingMoveOutsideArea.load(),
+        g_settings.housingHideCharacter.load());
 }
 
 /// INI の更新日時を監視し、変更されたら再読み込みする
