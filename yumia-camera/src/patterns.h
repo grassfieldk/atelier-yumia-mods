@@ -59,6 +59,8 @@ constexpr std::string_view PlayerCharacter = "40 53 48 83 EC 20 48 8B 1D ?? ?? ?
 constexpr std::string_view PhotoCharacterVisible = "48 8B 8B E8 00 00 00 48 85 C9 74 1E E8 ?? ?? ?? ?? 48 85 C0 74 14 48 8B C8 40 84 FF 74 07 E8 ?? ?? ?? ?? EB 05 E8";
 // キャラクターの移動処理で、移動後の位置をキャラクターに設定する直前
 constexpr std::string_view CharacterMove = "48 8B 8B A0 00 00 00 48 8D 54 24 40 E8 ?? ?? ?? ?? 48 8B 8B 00 01 00 00 48 8B 01 FF 50 08 83 F8 06";
+// ショップ: トレード後のセリフを決定ボタンで閉じるかの判定で、入力を判定する機器の指定（[rsp+0x20]）に 0 を書き込む箇所
+constexpr std::string_view TradeTalkDecide = "C7 44 24 20 00 00 00 00 41 B8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 84 C0 74 ?? 33 D2 48 8B CB E8 ?? ?? ?? ?? 33 C0";
 // 描画: 周辺減光の値（rbx+0xE0 から 3 つ、3 つ目が大きいほど周囲が暗くならない）をシェーダーの定数へ書き込む箇所
 constexpr std::string_view LimbDarkening = "49 8B D2 48 83 F8 0C 75 1F F2 0F 10 83 E0 00 00 00 F2 41 0F 11 41 10 8B 83 E8 00 00 00";
 // 一時メモリのブロックを確保し直す関数の冒頭（rcx がアロケーター、rdx が古いブロック、r8 が大きさ）
