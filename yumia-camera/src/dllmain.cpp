@@ -42,6 +42,9 @@ void LoadSettings() {
     g_settings.battleSwapGuardAndSwitch = ReadBool(L"Battle", L"SwapGuardAndSwitch");
     g_settings.keepCharacterVisible = ReadBool(L"PhotoMode", L"KeepCharacterVisible");
     g_settings.mapRightStickScroll = ReadFloat(L"Map", L"RightStickScrollSpeed", 0.0f, 5.0f, 0.0f);
+    g_settings.mapShowFishingSpots = ReadBool(L"Map", L"ShowFishingSpots");
+    g_settings.mapKeepFastTravelVisible = ReadBool(L"Map", L"KeepFastTravelVisible");
+    g_settings.mapZoomOut = ReadFloat(L"Map", L"ZoomOutMultiplier", 1.0f, 10.0f);
     g_settings.housingMoveOutsideArea = ReadBool(L"Housing", L"MoveOutsideArea");
     g_settings.housingHideCharacter = ReadBool(L"Housing", L"HideCharacter");
     g_settings.housingIgnoreBaseType = ReadBool(L"Housing", L"IgnoreBaseType");
@@ -49,13 +52,14 @@ void LoadSettings() {
     g_settings.vignetteStrength = ReadFloat(L"Graphics", L"VignetteStrength", 0.0f, 2.0f);
     Log("設定: Field FOV={} Distance={} RotationSpeed={} Acceleration={} AccelerationTime={} InertiaTime={} TargetHeight={} "
         "LookDownLimitExtension={} DisableLookUpRaise={} StickDeadZone={} / Battle FOV={} Distance={} SwapGuardAndSwitch={} / PhotoMode KeepCharacterVisible={} "
-        "/ Map RightStickScrollSpeed={} / Housing MoveOutsideArea={} HideCharacter={} IgnoreBaseType={} / Shop SkipTradeTalk={} / Graphics VignetteStrength={}",
+        "/ Map RightStickScrollSpeed={} ShowFishingSpots={} KeepFastTravelVisible={} ZoomOutMultiplier={} / Housing MoveOutsideArea={} HideCharacter={} IgnoreBaseType={} / Shop SkipTradeTalk={} / Graphics VignetteStrength={}",
         g_settings.fieldFov.load(), g_settings.fieldDistance.load(), g_settings.fieldRotationSpeed.load(),
         g_settings.fieldRotationAcceleration.load(), g_settings.fieldRotationAccelerationTime.load(),
         g_settings.fieldRotationInertia.load(), g_settings.fieldTargetHeight.load(),
         g_settings.fieldLookDownLimitExtension.load(), g_settings.fieldDisableLookUpRaise.load(), g_settings.fieldStickDeadZone.load(),
         g_settings.battleFov.load(), g_settings.battleDistance.load(), g_settings.battleSwapGuardAndSwitch.load(),
-        g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load(), g_settings.housingMoveOutsideArea.load(),
+        g_settings.keepCharacterVisible.load(), g_settings.mapRightStickScroll.load(), g_settings.mapShowFishingSpots.load(),
+        g_settings.mapKeepFastTravelVisible.load(), g_settings.mapZoomOut.load(), g_settings.housingMoveOutsideArea.load(),
         g_settings.housingHideCharacter.load(), g_settings.housingIgnoreBaseType.load(), g_settings.shopSkipTradeTalk.load(), g_settings.vignetteStrength.load());
 }
 

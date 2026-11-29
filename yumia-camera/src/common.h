@@ -31,6 +31,9 @@ struct Settings {
     std::atomic<bool> battleSwapGuardAndSwitch{false};
     std::atomic<bool> keepCharacterVisible{false};
     std::atomic<float> mapRightStickScroll{0.0f};
+    std::atomic<bool> mapShowFishingSpots{false};
+    std::atomic<bool> mapKeepFastTravelVisible{false};
+    std::atomic<float> mapZoomOut{1.0f};
     std::atomic<bool> housingMoveOutsideArea{false};
     std::atomic<bool> housingHideCharacter{false};
     std::atomic<bool> housingIgnoreBaseType{false};
