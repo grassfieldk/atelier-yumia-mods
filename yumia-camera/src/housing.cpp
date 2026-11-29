@@ -1,8 +1,23 @@
-// ハウジングモードでのキャラクターの移動範囲と表示
+// ハウジングモードでのキャラクターの移動範囲と表示、設備を置ける拠点タイプ
 #include "common.h"
 #include "patterns.h"
 
 namespace {
+
+// 家具を置けるエリアのビット（拠点タイプが決まったエリアは「拠点タイプごとのビット」と「拠点ありのビット」を持つ）
+// 拠点タイプごとのビットは一般、温室、倉庫、生産工場、マナ変換機の順
+constexpr uint32_t kAnyBaseType = 0x1F;
+constexpr uint32_t kSpecialBaseTypes = 0x1E;
+
+// 温室、倉庫、生産工場、マナ変換機の種類の番号は 0 から 3 で、エリアに置ける数は合わせて拠点タイプが決まったエリアで 1 つ、それ以外で 0
+constexpr int kLastModuleCategory = 3;
+
+using GetObjectCategoryFn = int (*)(void* object);
+
+struct ModuleLimitState {
+    GetObjectCategoryFn getCategory = nullptr;
+    uint32_t objectOffset = 0;  // 編集画面で設置する家具を持つメンバーの位置
+} g_moduleLimit;
 
 using GetPlayerCharacterFn = void* (*)();
 using GetModelFn = void* (*)(void* character);
@@ -63,9 +78,50 @@ void InstallHideHook(std::span<uint8_t> text) {
     });
 }
 
+void InstallBaseTypeHooks(std::span<uint8_t> text) {
+    // 温室などの設備は、置けるエリアとして特殊な拠点タイプのビットを 1 つだけ持つため、すべての拠点タイプのビットを足す
+    // 拠点タイプを選べないエリアは拠点タイプのビットを持たないため、引き続き置けない
+    auto allowAnyBaseType = [](safetyhook::Context& c) {
+        if (!g_settings.housingIgnoreBaseType) return;
+        auto mask = static_cast<uint32_t>(c.rax & 0xFFFF);
+        if (mask != 0 && (mask & ~kSpecialBaseTypes) == 0 && (mask & (mask - 1)) == 0) c.rax |= kAnyBaseType;
+    };
+    // 名前、パターン、置けるエリアのビットを返す関数の呼び出しの位置
+    std::tuple<const char*, std::string_view, size_t> sites[] = {
+        {"Housing base type list", Patterns::HousingBaseTypeList, 9},
+        {"Housing base type data", Patterns::HousingBaseTypeData, 0},
+    };
+    for (auto [name, pattern, call] : sites) {
+        auto r = Scan(text, pattern);
+        if (r.size() != 1) {
+            Log("{}: パターンが見つかりません", name);
+            continue;
+        }
+        Hook(name, r[0] + call + 5, allowAnyBaseType);
+    }
+
+    auto category = Scan(text, Patterns::HousingObjectCategory);
+    auto limit = Scan(text, Patterns::HousingModuleLimit);
+    if (category.size() != 1 || limit.size() != 1) {
+        Log("Housing module limit: パターンが見つかりません");
+        return;
+    }
+    g_moduleLimit.objectOffset = *reinterpret_cast<uint32_t*>(category[0] + 3);
+    g_moduleLimit.getCategory = reinterpret_cast<GetObjectCategoryFn>(CallTarget(category[0] + 7));
+    // 設置するのが温室などの設備なら、上限を外す（rdi は編集画面）
+    Hook("Housing module limit", limit[0], [](safetyhook::Context& c) {
+        if (!g_settings.housingIgnoreBaseType) return;
+        auto object = *reinterpret_cast<void**>(c.rdi + g_moduleLimit.objectOffset);
+        if (!object) return;
+        auto type = g_moduleLimit.getCategory(object);
+        if (type >= 0 && type <= kLastModuleCategory) c.rsi = INT32_MAX;
+    });
+}
+
 }  // namespace
 
 void InstallHousingHooks(std::span<uint8_t> text) {
     InstallMoveAreaHook(text);
     InstallHideHook(text);
+    InstallBaseTypeHooks(text);
 }

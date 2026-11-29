@@ -53,6 +53,14 @@ constexpr std::string_view MapScroll = "41 0F 28 C2 41 0F 54 C5 41 0F 2F C6 73 ?
 constexpr std::string_view RightStick = "41 B9 ?? ?? ?? ?? 48 89 7C 24 20 4C 8D 45 77 48 8B C8 48 8D 55 67 E8";
 // ハウジング: キャラクターの速度をエリア内に収める関数で、エリアの範囲を取得する箇所（2 つ目の呼び出しが返す rax がエリアの範囲で、0 なら制限しない）
 constexpr std::string_view HousingMoveClamp = "E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 8B D8 48 85 C0 0F 84 ?? ?? ?? ?? 49 8B 4F 08 0F 28 D6 F3 0F 59 91 E8 00 00 00";
+// ハウジング: 編集画面の家具の一覧で、家具を置けるエリアのビットを求めて今のエリアのビットと比べる箇所（10 バイト目が呼び出し）
+constexpr std::string_view HousingBaseTypeList = "48 8B 0B 8B 89 1C 01 00 00 E8 ?? ?? ?? ?? 48 8B 0B 66 41 85 C4 0F 95 C2 E8";
+// ハウジング: 家具のデータから置けるエリアのビットを求めて記録する箇所（先頭が呼び出し）
+constexpr std::string_view HousingBaseTypeData = "E8 ?? ?? ?? ?? 44 0F B7 F8 66 89 45 B0 49 8B CE E8";
+// ハウジング: 設置する家具の種類を求める箇所（4 バイト目が設置する家具を持つメンバーの位置、8 バイト目が種類を返す関数の呼び出し）
+constexpr std::string_view HousingObjectCategory = "48 8B 8F ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 F8 0D 0F 87";
+// ハウジング: 家具の種類ごとの設置数（ecx）が上限（esi）を超えていれば、設置できない理由をモジュールの上限にする箇所
+constexpr std::string_view HousingModuleLimit = "3B CE 7E ?? C7 87 ?? ?? ?? ?? 0E 00 00 00";
 // 操作中のキャラクターを返す関数の冒頭（キャラクターの種類を確かめてから返す）
 constexpr std::string_view PlayerCharacter = "40 53 48 83 EC 20 48 8B 1D ?? ?? ?? ?? 48 85 DB 74 30 48 8B 5B 30 48 85 DB 74 27 48 8B 03 48 8B CB FF 50 08 48 83 38 00 74 18 81 78 0C 0D 01 92 A2 75 0F 83 78 08 0A";
 // 写真モード: キャラクターのモデルを取得し、表示または非表示にする箇所（モデルの取得、表示、非表示の呼び出しを含む）

@@ -33,6 +33,7 @@ struct Settings {
     std::atomic<float> mapRightStickScroll{0.0f};
     std::atomic<bool> housingMoveOutsideArea{false};
     std::atomic<bool> housingHideCharacter{false};
+    std::atomic<bool> housingIgnoreBaseType{false};
     std::atomic<bool> shopSkipTradeTalk{false};
     std::atomic<float> vignetteStrength{1.0f};
 };
